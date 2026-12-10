@@ -1,0 +1,6 @@
+django>=5.0
+django-cors-headers
+requests
+gunicorn
+pytest
+pytest-django
