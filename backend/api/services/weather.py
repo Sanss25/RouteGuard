@@ -38,6 +38,9 @@ def fetch_points(points):
                 "timezone": "UTC", "forecast_days": 16}, timeout=15)
             r.raise_for_status()
             data = r.json()
+            print("OPEN_METEO_RESPONSE_TYPE:", type(data).__name__)
+            print("OPEN_METEO_RESPONSE_COUNT:", len(data) if isinstance(data, list) else 1)
+            print("OPEN_METEO_CHUNK_COUNT:", len(chunk))
             data = data if isinstance(data, list) else [data]
         except Exception as e:
             print("OPEN_METEO_ERROR:", repr(e))
