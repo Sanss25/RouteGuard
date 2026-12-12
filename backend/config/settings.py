@@ -131,5 +131,13 @@ MAILERS = {
 }
 
 MAPBOX_TOKEN = os.environ.get('MAPBOX_TOKEN', '')
-CORS_ALLOWED_ORIGINS = [o for o in os.environ.get('CORS_ORIGINS', 'http://localhost:5173').split(',') if o]
+
+CORS_ALLOWED_ORIGINS = [
+    o.strip()
+    for o in os.environ.get(
+        'CORS_ORIGINS',
+        'http://localhost:5173,http://localhost:5174,http://localhost:5175'
+    ).split(',')
+    if o.strip()
+]
 CACHES = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}}

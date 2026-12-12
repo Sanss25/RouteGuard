@@ -23,6 +23,11 @@ export default function MapView({ data, selected, hour, showHeat }: Props) {
       style: "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json",
     });
     map.current = m;
+    const resizeObserver = new ResizeObserver(() => {
+      m.resize();
+    });
+
+resizeObserver.observe(el.current!);
     m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
     m.on("load", () => {
       m.addSource("heat", { type: "geojson", data: EMPTY });
@@ -55,14 +60,25 @@ export default function MapView({ data, selected, hour, showHeat }: Props) {
         const html = `<div class="pop"><b>${p.levelName}</b> · mile ${p.mile}<br/>ETA ${new Date(p.eta).toLocaleString()}<br/>` +
           (p.wind !== "" ? `Wind ${p.wind} mph · Rain ${p.rain} in/hr · Snow ${p.snow} in/hr` : "No forecast data") +
           (p.reasons ? `<br/><i>${p.reasons}</i>` : "") + `</div>`;
-        new maplibregl.Popup({ offset: 8 }).setLngLat(e.lngLat).setHTML(html).addTo(m);
+        new maplibregl.Popup({
+  offset: 8,
+  className: "routeguard-popup",
+})
+  .setLngLat(e.lngLat)
+  .setHTML(html)
+  .addTo(m);
       });
       m.on("mouseenter", "cps", () => (m.getCanvas().style.cursor = "pointer"));
       m.on("mouseleave", "cps", () => (m.getCanvas().style.cursor = ""));
       ready.current = true;
       applyData(); applySelection(); applyHeat();
     });
-    return () => { m.remove(); map.current = null; ready.current = false; };
+    return () => {
+      resizeObserver.disconnect();
+      m.remove();
+      map.current = null;
+      ready.current = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -118,11 +134,21 @@ export default function MapView({ data, selected, hour, showHeat }: Props) {
   }
 
   function applyHeat() {
-    const m = map.current; if (!m || !ready.current) return;
-    const { hour, showHeat } = latest.current;
-    m.setLayoutProperty("heat", "visibility", showHeat ? "visible" : "none");
-    m.setPaintProperty("heat", "heatmap-weight", ["get", `h${hour}`]);
-  }
+  const m = map.current;
+  if (!m || !ready.current) return;
+
+  const { hour, showHeat } = latest.current;
+
+  m.setLayoutProperty("heat", "visibility", showHeat ? "visible" : "none");
+
+  m.setPaintProperty(
+    "heat",
+    "heatmap-opacity",
+    showHeat ? 0.65 : 0
+  );
+
+  m.setPaintProperty("heat", "heatmap-weight", ["get", `h${hour}`]);
+}
 
   useEffect(applyData, [data]);
   useEffect(applySelection, [selected, data]);
