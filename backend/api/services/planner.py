@@ -5,7 +5,7 @@ from .. import geometry, risk, recommendation
 from . import routing, weather
 
 HEAT_HOURS = 49   # 0..48
-HEAT_INTERVAL_MILES = 5
+HEAT_INTERVAL_MILES = 25
 
 
 def plan(origin, dest, depart_utc, load_lb, interval):
