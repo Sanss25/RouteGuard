@@ -1,9 +1,6 @@
 
-"""Open-Meteo hourly forecast, batched + cached.
-Units forced to mph / inch so they match the risk rules.
-"""
+"""Open-Meteo hourly forecast, batched + cached."""
 
-import time
 import requests
 from datetime import datetime, timezone
 from django.core.cache import cache
@@ -19,22 +16,9 @@ def _key(lat, lon):
 
 
 def fetch_points(points):
-    """Fetch hourly forecasts for points.
-
-    Returns:
-        {(lat, lon): series | None}
-
-    Each series contains:
-        start: datetime in UTC
-        wind: hourly wind speeds in mph
-        rain: hourly rainfall in inches
-        snow: hourly snowfall in inches
-    """
-
     result = {}
     missing = []
 
-    # Check cache first.
     for point in points:
         hit = cache.get(_key(*point))
         if hit is not None:
@@ -42,74 +26,52 @@ def fetch_points(points):
         else:
             missing.append(point)
 
-    # Group coordinates by rounded 0.1-degree grid cells.
     unique_cells = {}
-
     for point in missing:
         cell = (round(point[0], 1), round(point[1], 1))
         unique_cells.setdefault(cell, []).append(point)
 
     cells = list(unique_cells)
 
-    # Fetch uncached coordinates in batches.
     for i in range(0, len(cells), CHUNK):
         chunk = cells[i:i + CHUNK]
         data = None
 
-        for attempt in range(3):
-            try:
-                response = requests.get(
-                    URL,
-                    params={
-                        "latitude": ",".join(str(cell[0]) for cell in chunk),
-                        "longitude": ",".join(str(cell[1]) for cell in chunk),
-                        "hourly": VARS,
-                        "wind_speed_unit": "mph",
-                        "precipitation_unit": "inch",
-                        "timezone": "UTC",
-                        "forecast_days": 16,
-                    },
-                    timeout=30,
-                )
+        try:
+            response = requests.get(
+                URL,
+                params={
+                    "latitude": ",".join(str(c[0]) for c in chunk),
+                    "longitude": ",".join(str(c[1]) for c in chunk),
+                    "hourly": VARS,
+                    "wind_speed_unit": "mph",
+                    "precipitation_unit": "inch",
+                    "timezone": "UTC",
+                    "forecast_days": 16,
+                },
+                timeout=12,
+            )
 
-                if response.status_code == 429:
-                    try:
-                        wait = min(
-                            int(response.headers.get("Retry-After", 5 * (attempt + 1))),
-                            20,
-                        )
-                    except ValueError:
-                        wait = 5 * (attempt + 1)
-
-                    print(f"OPEN_METEO_RATE_LIMIT: retrying in {wait}s")
-                    time.sleep(wait)
-                    continue
-
+            if response.status_code == 429:
+                print("OPEN_METEO_RATE_LIMIT: request skipped")
+            else:
                 response.raise_for_status()
                 data = response.json()
-                break
 
-            except requests.RequestException as error:
-                print("OPEN_METEO_ERROR:", repr(error))
-                break
+        except requests.RequestException as error:
+            print("OPEN_METEO_ERROR:", repr(error))
 
-        # Normalize failed or successful responses.
         if data is None:
             data = [None] * len(chunk)
         elif isinstance(data, dict):
             data = [data]
 
-        print("OPEN_METEO_RESPONSE_COUNT:", len(data))
-        print("OPEN_METEO_CHUNK_COUNT:", len(chunk))
-
-        # Store forecasts in cache and map them to original points.
         for cell, forecast in zip(chunk, data):
             series = None
 
             if forecast and forecast.get("hourly"):
                 try:
                     hourly = forecast["hourly"]
-
                     series = {
                         "start": datetime.fromisoformat(
                             hourly["time"][0]
@@ -118,7 +80,6 @@ def fetch_points(points):
                         "rain": hourly["rain"],
                         "snow": hourly["snowfall"],
                     }
-
                     cache.set(_key(*cell), series, TTL)
 
                 except (KeyError, IndexError, TypeError, ValueError) as error:
@@ -131,8 +92,6 @@ def fetch_points(points):
 
 
 def at(series, when_utc):
-    """Return (wind, rain, snow) at the nearest hour, or None."""
-
     if not series:
         return None
 
@@ -149,7 +108,4 @@ def at(series, when_utc):
         series["snow"][index],
     )
 
-    if any(value is None for value in values):
-        return None
-
-    return values
+    return None if any(value is None for value in values) else values
