@@ -1,122 +1,52 @@
-
 """Orchestrates routing -> checkpoints -> weather -> risk -> recommendation."""
 from datetime import timedelta
 from .. import geometry, risk, recommendation
 from . import routing, weather
 
 HEAT_HOURS = 49   # 0..48
-HEAT_INTERVAL_MILES = 25
 
 
 def plan(origin, dest, depart_utc, load_lb, interval):
     routes = routing.get_routes(origin, dest)
-
     for rt in routes:
         rt["checkpoints"] = geometry.build_checkpoints(
-            rt["coords"], rt["distance_miles"], rt["duration_s"], interval
-        )
+            rt["coords"], rt["distance_miles"], rt["duration_s"], interval)
+    pts = [(c["lat"], c["lon"]) for rt in routes for c in rt["checkpoints"]]
+    # request only the days we need: departure day .. (departure + longest trip, min 48h) + 1 day
+    span = max(max(rt["duration_s"] for rt in routes), 48 * 3600)
+    start_date = depart_utc.date().isoformat()
+    end_date = (depart_utc + timedelta(seconds=span, days=1)).date().isoformat()
+    wx_errors = []
+    wx = weather.fetch_points(pts, start_date, end_date, wx_errors)
 
-    # Generate denser heatmap points every 5 miles along each route.
-    heat_samples = []
-
-    for rt in routes:
-        coords = rt["coords"]
-        cum = geometry.cumulative(coords)
-        geom_total = cum[-1]
-        route_miles = rt["distance_miles"]
-
-        if geom_total <= 0 or route_miles <= 0:
-            continue
-
-        distance = 0.0
-        while distance < route_miles:
-            fraction = distance / route_miles
-            lon, lat = geometry.point_at(
-                coords, cum, fraction * geom_total
-            )
-            heat_samples.append((lat, lon))
-            distance += HEAT_INTERVAL_MILES
-
-        # Always include the destination.
-        lon, lat = coords[-1]
-        heat_samples.append((lat, lon))
-
-    # Fetch weather for checkpoints and heatmap samples.
-    pts = (
-        [(c["lat"], c["lon"]) for rt in routes for c in rt["checkpoints"]]
-        + heat_samples
-    )
-    wx = weather.fetch_points(pts)
-
-    # Calculate checkpoint risk (unchanged).
+    heat = {}
     for rt in routes:
         for c in rt["checkpoints"]:
             series = wx.get((c["lat"], c["lon"]))
             eta = depart_utc + timedelta(seconds=c["eta_offset_s"])
             vals = weather.at(series, eta)
             c["eta"] = eta.isoformat()
-
             if vals is None:
-                c.update(
-                    level=None,
-                    level_name="Unknown",
-                    weather=None,
-                    reasons=["No forecast data"],
-                )
+                c.update(level=None, level_name="Unknown", weather=None, reasons=["No forecast data"])
             else:
                 a = risk.assess(*vals, load_lb)
-                c.update(
-                    level=int(a.level),
-                    level_name=a.level.name,
-                    reasons=a.reasons,
-                    weather={
-                        "wind_mph": vals[0],
-                        "rain_in_hr": vals[1],
-                        "snow_in_hr": vals[2],
-                    },
-                )
-
+                c.update(level=int(a.level), level_name=a.level.name, reasons=a.reasons,
+                         weather={"wind_mph": vals[0], "rain_in_hr": vals[1], "snow_in_hr": vals[2]})
+            # heatmap: risk at each forecast hour h after departure (same load rules)
+            hours = []
+            for h in range(HEAT_HOURS):
+                v = weather.at(series, depart_utc + timedelta(hours=h))
+                hours.append(None if v is None else int(risk.assess(*v, load_lb).level))
+            heat[(round(c["lat"], 1), round(c["lon"], 1))] = {
+                "lat": c["lat"], "lon": c["lon"], "levels": hours}
         rt["summary"] = recommendation.summarize(rt["checkpoints"])
         rt["duration_s"] = round(rt["duration_s"])
-        rt["arrival"] = (
-            depart_utc + timedelta(seconds=rt["duration_s"])
-        ).isoformat()
+        rt["arrival"] = (depart_utc + timedelta(seconds=rt["duration_s"])).isoformat()
         rt["distance_miles"] = round(rt["distance_miles"], 1)
-
-    # Calculate 49-hour weather risk at every dense heatmap point.
-    heat = {}
-
-    for lat, lon in heat_samples:
-        series = wx.get((lat, lon))
-
-        hours = []
-        for h in range(HEAT_HOURS):
-            vals = weather.at(
-                series, depart_utc + timedelta(hours=h)
-            )
-            hours.append(
-                None if vals is None
-                else int(risk.assess(*vals, load_lb).level)
-            )
-
-        heat[(round(lat, 4), round(lon, 4))] = {
-            "lat": lat,
-            "lon": lon,
-            "levels": hours,
-        }
-
     best_id, why = recommendation.recommend(routes)
-
-    return {
-        "recommended_id": best_id,
-        "why": why,
-        "routes": routes,
-        "heatmap": {
-            "hours": HEAT_HOURS,
-            "points": list(heat.values()),
-        },
-        "assumptions": ASSUMPTIONS,
-    }
+    return {"recommended_id": best_id, "why": why, "routes": routes,
+            "heatmap": {"hours": HEAT_HOURS, "points": list(heat.values())},
+            "weather_errors": sorted(set(wx_errors)), "assumptions": ASSUMPTIONS}
 
 
 ASSUMPTIONS = [
