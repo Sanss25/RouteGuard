@@ -39,8 +39,9 @@ def fetch_points(points):
             r.raise_for_status()
             data = r.json()
             data = data if isinstance(data, list) else [data]
-        except Exception:
-            data = [None] * len(chunk)        # partial failure: those points become 'unknown'
+        except Exception as e:
+            print("OPEN_METEO_ERROR:", repr(e))
+            data = [None] * len(chunk)       # partial failure: those points become 'unknown'
         for cell, d in zip(chunk, data):
             series = None
             if d and "hourly" in d:
